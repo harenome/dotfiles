@@ -35,7 +35,7 @@ const FOLDED = "tabs.folded";
 export default class Tabs extends View {
   init() {
     this.hovered = null;
-    this.folded = new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]"));
+    try { this.folded = new Set(JSON.parse(localStorage.getItem(FOLDED) ?? "[]")); } catch { this.folded = new Set(); }
   }
 
   toggle(id, cx) {

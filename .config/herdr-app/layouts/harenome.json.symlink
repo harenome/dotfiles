@@ -92,10 +92,13 @@
               "id": "sidebar-footer",
               "type": "block",
               "content": {
-                "mod": "harenome-layout-sidebar-chrome"
+                "mod": "sheet-side",
+                "props": {
+                  "part": "foot"
+                }
               },
               "size": {
-                "px": 97
+                "px": 32
               }
             }
           ],
@@ -153,7 +156,8 @@
                       },
                       "radius": 0,
                       "gap": 4,
-                      "lone": true
+                      "lone": true,
+                      "veil": 0.3
                     }
                   }
                 },

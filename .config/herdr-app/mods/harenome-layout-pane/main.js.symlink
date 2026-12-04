@@ -44,7 +44,7 @@ export default class Pane extends View {
     const t = theme();
     const p = this.me();
     if (!p) return div();
-    const name = ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
+    const name = p.name || ((p.program?.agent || p.program?.shell) && p.program.name) || p.title || p.program?.name || "shell";
     // The focused pane's header is lifted with the selection grey (instead of an accent frame).
     const c = p.focused
       ? { bg: t.selected, text: t.foreground, soft: t.muted, hover: t.hover, working: t.working, done: t.done }
@@ -67,7 +67,11 @@ export default class Pane extends View {
       .on_click(() => run("pane.focus", { pane }))
       .when(Boolean(pic), (el) => el.child(dimmed(pic)))
       .child(dimmed(div().flex_none().truncate().max_w(260).font_medium().text_color(c.text).child(name)))
-      .child(dimmed(div().flex_1().truncate().text_color(c.soft).child(folder(p.cwd))))
+      .child(dimmed(h_flex().flex_1().min_w(0).gap(10).items_center().text_color(c.soft)
+        .child(div().min_w(0).truncate().child(folder(p.cwd)))
+        .when(Boolean(p.branch), el => el.child(h_flex().min_w(0).gap(4).items_center()
+          .child(svg("mods/workspace-chrome/branch.svg").size(12).flex_none())
+          .child(div().min_w(0).truncate().child(p.branch))))))
       .when(st === "working", el => el.child(dimmed(svg("mods/workspace-chrome/spinner.svg").size(12).flex_none().text_color(c.working).spin(900))))
       .when(st === "blocked", el => el.child(div().flex_none().px(6).h(18).flex().items_center().rounded(5).bg(t.blocked + "26").text_size(10.5).font_semibold().text_color(t.blocked).child("Needs you")))
       .when(st === "done", el => el.child(dimmed(div().size(7).flex_none().rounded(4).bg(c.done))))

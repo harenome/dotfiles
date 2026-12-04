@@ -52,7 +52,7 @@ export default class Usage extends View {
     this.sources = null;
     this.error = null;
     this.loading = false;
-    this.folded = new Set(JSON.parse(localStorage.getItem("usage.folded") ?? "[]"));
+    try { this.folded = new Set(JSON.parse(localStorage.getItem("usage.folded") ?? "[]")); } catch { this.folded = new Set(); }
     this.refresh(cx);
     cx.timer.every(EVERY, (cx) => this.refresh(cx));
   }
