@@ -12,12 +12,12 @@ const BAR_HEIGHT = 46;
 // Space pills shrink in steps when the bar runs short: full (chevron, name, counts, close),
 // compact (icon, name, status), icon (icon, status). The active one stays full longest; names
 // truncate within a step. NEED: the least width each step takes; when even icons don't fit,
-// arrows page through the pills.
+// a window of pills follows the active one, and a count on each side lists the spaces left out.
 const FULL = 0, COMPACT = 1, ICON = 2;
 const NEED = [170, 72, 40];
 const ACTIVE_COMPACT = 110;
 const GAP = 3;
-const ARROW = 26;
+const MORE = 40; // a "‹ 12" count
 const STEPS = [[FULL, FULL], [FULL, COMPACT], [FULL, ICON], [COMPACT, ICON], [ICON, ICON]]; // [active, others]
 
 // shortcut: estimated from the name's length, not measured; a long name in a wide font may clip.
@@ -64,6 +64,7 @@ export default class Titlebar extends View {
     this.anchors = {};
     this.spacesWidth = 0;
     this.start = 0; // first pill shown when paged
+    this.moreAt = 0; // where the last count was pressed
     this.lastActive = -1;
     this.hovering = null; // the pill under the pointer
     this.card = null; // the open card's overlay id
@@ -182,8 +183,19 @@ export default class Titlebar extends View {
     this.card = null;
   }
 
-  arrow(t, id, icon, enabled, step) {
-    return this.button(t, id, icon, (_e, cx) => { if (enabled) { this.start += step; cx.notify(); } }).when(!enabled, (el) => el.opacity(0.3));
+  // How many spaces are left out on that side; a click lists them (like the shipped tab bar's counts).
+  more(t, side, hidden) {
+    const width = 240;
+    return h_flex().id(`more-${side}`).h(22).px(7).flex_none().items_center().rounded(11).text_size(11.5).font_medium()
+      .bg(t.lift).text_color(t.muted).hover((s) => s.bg(t.hover).text_color(t.foreground)).cursor_pointer()
+      .tooltip(`${hidden.length} more`)
+      .on_mouse_down("left", (e, cx) => { cx.stop_propagation(); this.pressedAt = Date.now(); this.moreAt = e.position.x; })
+      .on_click(() => {
+        if (Math.abs((shared("titlebar.list-closed") ?? 0) - this.pressedAt) < 100) return; // this press closed the list
+        const x = Math.max(0, Math.min(side === "left" ? this.moreAt - 20 : this.moreAt - width + 20, this.barWidth - width - 8));
+        openOverlay({ mod: "harenome-layout-space-tabs", kind: "popup", frame: "none", width, height: 0.8, at: { x, y: BAR_HEIGHT }, props: { spaces: hidden.map((s) => s.id) } });
+      })
+      .child(side === "left" ? `‹ ${hidden.length}` : `${hidden.length} ›`);
   }
 
   // The pills to show: all, or when paged a window of them that follows the active space.
@@ -192,7 +204,7 @@ export default class Titlebar extends View {
     const p = plan(this.spacesWidth, list, counts);
     let shown = list.map((s, i) => [s, i]);
     if (p.paged) {
-      const room = this.spacesWidth - 2 * (ARROW + GAP);
+      const room = this.spacesWidth - 2 * (MORE + GAP);
       const k = Math.max(1, 1 + Math.floor((room - ACTIVE_COMPACT) / (NEED[ICON] + GAP)));
       const ai = list.findIndex((s) => s.active);
       if (ai !== this.lastActive) {
@@ -204,11 +216,13 @@ export default class Titlebar extends View {
       shown = shown.slice(this.start, this.start + k);
     }
     const pills = shown.map(([s, i]) => this.space(t, list, s, i, p, counts[s.id]));
+    const left = p.paged ? list.slice(0, this.start) : [];
+    const right = p.paged ? list.slice(this.start + pills.length) : [];
     return h_flex().id("titlebar-spaces").flex_1().min_w(0).h_full().items_center().gap(GAP).overflow_x_hidden()
       .on_size_change((size, cx) => { if (Math.abs(size.width - this.spacesWidth) >= 1) { this.spacesWidth = size.width; cx.notify(); } })
-      .when(p.paged, (el) => el.child(this.arrow(t, "spaces-left", "mods/workspace-chrome/chevron-left.svg", this.start > 0, -1)))
+      .when(left.length > 0, (el) => el.child(this.more(t, "left", left)))
       .children(pills)
-      .when(p.paged, (el) => el.child(div().flex_1()).child(this.arrow(t, "spaces-right", "mods/workspace-chrome/chevron-right.svg", this.start + pills.length < list.length, 1)));
+      .when(right.length > 0, (el) => el.child(div().flex_1()).child(this.more(t, "right", right)));
   }
 
   render() {
