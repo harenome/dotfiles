@@ -1,5 +1,5 @@
 // Sidebar section: how much of each harness's limits this machine's logins have used.
-// usage.py does the asking (and holds the tokens); this only shows the numbers it prints.
+// usage.py asks each harness's own CLI; this only shows the numbers it prints.
 
 import { View, div, svg } from "gpui-kit";
 import { h_flex, v_flex } from "gpui-base";
@@ -37,7 +37,10 @@ function band(t, percent) {
   return null;
 }
 
-const EVERY = 5 * 60 * 1000; // Claude's endpoint rate-limits callers that poll faster
+const EVERY = 5 * 60 * 1000;
+
+// Shown as a link, never fetched: see usage.py.
+const COMMAND_CODE = "https://commandcode.ai/usage";
 
 function until(ms) {
   const m = Math.round((ms - Date.now()) / 60000);
@@ -117,6 +120,10 @@ export default class Usage extends View {
           .child(this.loading ? svg("mods/workspace-chrome/spinner.svg").size(13).spin(900) : svg("mods/harenome-layout-usage/refresh.svg").size(13))))
       .child(v_flex().id("usage-list").flex_1().min_h(0).px(8).pb(8).overflow_y_scrollbar()
         .when(Boolean(this.error), (el) => el.child(div().px(8).text_size(11.5).text_color(t.dim).child(this.error)))
-        .children((this.sources ?? []).map((s) => this.source(t, s))));
+        .children((this.sources ?? []).map((s) => this.source(t, s)))
+        .child(h_flex().id("usage-command-code").h(26).px(8).items_center().justify_between().text_size(12.5).cursor_pointer()
+          .tooltip(COMMAND_CODE).on_click((_e, cx) => cx.open_url(COMMAND_CODE))
+          .child("Command Code")
+          .child(div().text_size(11).text_color(t.dim).child("open usage ↗"))));
   }
 }

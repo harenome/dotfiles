@@ -1,78 +1,98 @@
-"""Prints this machine's Claude, Codex, Cursor and opencode usage as JSON for the Usage section.
+"""Prints this machine's Claude, Codex, Grok and OpenCode usage as JSON for the Usage section.
 
-Credentials: the tokens are read here, sent only to their own service in a request header, and
-never printed, logged, put on a command line or in the environment. The output holds only the
-whitelisted numbers each parse_* picks out, and errors are short fixed strings, never a response.
-Tokens are never refreshed here: rotating a refresh token would sign the harness itself out.
+Each number comes from the harness's own CLI, through a command it ships for this, under its own
+login. Never read a harness's token or call its private API here: Anthropic, for one, reserves its
+logins for its own apps. Nor is any model prompted, so a refresh costs nothing.
+The output holds only the numbers each parse_* picks out; errors are short fixed strings, never
+a CLI's own output.
+
+Command Code is only a link in main.js: it shows limits in its interactive /usage and on its site
+alone, and its terms rule out scripted requests.
 
 Run: python3 -I usage.py   (--check runs the parsers on sample data)
 """
 
 import json
 import os
+import re
 import subprocess
 import sys
 import time
-import urllib.error
-import urllib.request
 from concurrent.futures import ThreadPoolExecutor
-from datetime import datetime
+from datetime import datetime, timedelta
+from zoneinfo import ZoneInfo
 
 HOME = os.path.expanduser("~")
-TIMEOUT = 10  # s per service; the app gives the whole script 30
+TIMEOUT = 20  # s per harness; the app gives the whole script 30
 
 
 class Failure(Exception):
     """A short message safe to show."""
 
 
-def read_json(path):
+def ask(*command):
+    """The JSON object a CLI prints."""
     try:
-        with open(os.path.join(HOME, path)) as f:
-            return json.load(f)
+        r = subprocess.run(command, cwd=HOME, stdin=subprocess.DEVNULL, capture_output=True, text=True, timeout=TIMEOUT)
     except FileNotFoundError:
-        raise Failure("not logged in")
-    except (OSError, ValueError):
-        raise Failure("unreadable login")
-
-
-def request(url, token, body=None, headers=()):  # GET without a body, else POST
-    req = urllib.request.Request(url, data=None if body is None else json.dumps(body).encode(),
-                                 headers={"Authorization": f"Bearer {token}", "Content-Type": "application/json", **dict(headers)})
+        raise Failure("not installed")
+    except subprocess.TimeoutExpired:
+        raise Failure("no answer")
     try:
-        with urllib.request.urlopen(req, timeout=TIMEOUT) as r:
-            return json.load(r)
-    except urllib.error.HTTPError as e:
-        raise Failure("login expired" if e.code in (401, 403) else f"HTTP {e.code}")
-    except (urllib.error.URLError, TimeoutError, OSError):
-        raise Failure("offline")
+        d = json.loads(r.stdout)
     except ValueError:
+        raise Failure("unavailable")
+    if not isinstance(d, dict):
         raise Failure("bad answer")
+    return d
 
 
 def window(label, percent, resets_ms):
     return {"label": label, "percent": round(float(percent), 1), "resets": resets_ms}
 
 
-def iso_ms(text):
-    return int(datetime.fromisoformat(text).timestamp() * 1000) if text else None
+# --- Claude: its /usage command, which Claude Code answers itself, without a model.
+
+CLAUDE_LIMIT = re.compile(r"^Current (session|week)(?: \((.+?)\))?: ([\d.]+)% used(?:.*? resets (.+))?$", re.M)
+CLAUDE_RESET = re.compile(r"(?:([A-Z][a-z]{2}) (\d+)(?:, \d{4})?,? (?:at )?)?(\d+)(?::(\d\d))?([ap]m) \((.+)\)")
+MONTHS = "Jan Feb Mar Apr May Jun Jul Aug Sep Oct Nov Dec".split()
 
 
-# --- Claude: the subscription's usage windows, as ccstatusline reads them.
+def claude_reset(text, now):
+    """"Dec 24 at 8pm (Europe/Paris)" or "8:30pm (Europe/Paris)" as ms; None when written otherwise."""
+    m = CLAUDE_RESET.match(text or "")
+    if not m:
+        return None
+    month, day, hour, minute, half, zone = m.groups()
+    try:
+        now = now.astimezone(ZoneInfo(zone))
+        at = now.replace(hour=int(hour) % 12 + (12 if half == "pm" else 0), minute=int(minute or 0), second=0, microsecond=0)
+        if month:
+            at = at.replace(month=MONTHS.index(month) + 1, day=int(day))
+            if at < now - timedelta(days=180):  # no year is given: January, read in December
+                at = at.replace(year=at.year + 1)
+        elif at < now:
+            at += timedelta(days=1)
+    except (ValueError, KeyError):  # KeyError: unknown time zone
+        return None
+    return int(at.timestamp() * 1000)
 
-def parse_claude(d):
-    names = {"five_hour": "5 hours", "seven_day": "week", "seven_day_opus": "week · Opus", "seven_day_sonnet": "week · Sonnet"}
-    return [window(label, d[k]["utilization"], iso_ms(d[k].get("resets_at"))) for k, label in names.items()
-            if isinstance(d.get(k), dict) and d[k].get("utilization") is not None]
+
+def parse_claude(text, now):
+    out = []
+    for span, scope, percent, resets in CLAUDE_LIMIT.findall(text):
+        label = "5 hours" if span == "session" else "week" if scope in ("", "all models") else f"week · {scope}"
+        out.append(window(label, percent, claude_reset(resets, now)))
+    return out
 
 
 def claude():
-    auth = read_json(".claude/.credentials.json").get("claudeAiOauth") or {}
-    if not auth.get("accessToken"):
-        raise Failure("not logged in")
-    if auth.get("expiresAt", 0) < time.time() * 1000:
-        raise Failure("login expired, open Claude Code")
-    return parse_claude(request("https://api.anthropic.com/api/oauth/usage", auth["accessToken"], headers={"anthropic-beta": "oauth-2025-04-20"}))
+    # --safe-mode: no hooks, plugins or MCP servers start for this.
+    text = ask("claude", "-p", "/usage", "--safe-mode", "--no-session-persistence", "--output-format", "json").get("result") or ""
+    rows = parse_claude(text, datetime.now().astimezone())
+    if not rows:
+        raise Failure("not logged in" if "/login" in text else "no limits shown")
+    return rows
 
 
 # --- Codex: asked of its own app-server, which uses its own login.
@@ -119,39 +139,27 @@ def codex():
         p.wait()
 
 
-# --- Cursor: the current billing cycle, as the Cursor CLI asks for it.
+# --- Grok Build (Cursor's CLI became it): its usage command, made for scripts.
 
-def parse_cursor(d):
-    plan = d.get("planUsage") or {}
-    ends = int(d["billingCycleEnd"]) if d.get("billingCycleEnd") else None
-    names = {"totalPercentUsed": "total", "autoPercentUsed": "Auto", "apiPercentUsed": "API"}
-    return [window(label, plan[k], ends) for k, label in names.items() if plan.get(k) is not None]
-
-
-def cursor():
-    token = read_json(".config/cursor/auth.json").get("accessToken")
-    if not token:
-        raise Failure("not logged in")
-    return parse_cursor(request("https://api2.cursor.sh/aiserver.v1.DashboardService/GetCurrentPeriodUsage", token, {},
-                             {"Connect-Protocol-Version": "1"}))
+def parse_grok(d):
+    if d.get("usedPercent") is None:
+        raise Failure("no limits shown")
+    resets = d.get("resetsAt")  # Python before 3.11 can't read the Z
+    return [window({"monthly": "month", "weekly": "week"}.get(d.get("period"), "plan"), d["usedPercent"],
+                   int(datetime.fromisoformat(resets.replace("Z", "+00:00")).timestamp() * 1000) if resets else None)]
 
 
-# --- opencode: what it recorded spending itself, from its local database.
+def grok():
+    return parse_grok(ask("grok", "usage", "--json"))
+
+
+# --- OpenCode: what it recorded spending itself, from its local database.
 
 def opencode():
-    try:
-        r = subprocess.run(["opencode", "stats", "--days", "7", "--json"], capture_output=True, text=True, timeout=TIMEOUT)
-    except FileNotFoundError:
-        raise Failure("not installed")
-    except subprocess.TimeoutExpired:
-        raise Failure("no answer")
-    try:
-        return [{"label": "7 days", "cost": round(float(json.loads(r.stdout)["cost"]), 2)}]
-    except (ValueError, KeyError, TypeError):
-        raise Failure("bad answer")
+    return [{"label": "7 days", "cost": round(float(ask("opencode", "stats", "--days", "7", "--json")["cost"]), 2)}]
 
 
-SOURCES = {"Claude": claude, "Codex": codex, "Cursor": cursor, "opencode": opencode}
+SOURCES = {"Claude": claude, "Codex": codex, "Grok": grok, "OpenCode": opencode}
 
 
 def run(name, fn):
@@ -164,12 +172,17 @@ def run(name, fn):
 
 
 def check():
-    assert parse_claude({"five_hour": {"utilization": 0.0, "resets_at": "2026-11-04T17:40:01+00:00"}, "seven_day": {"utilization": 10.0, "resets_at": None},
-                         "seven_day_opus": None}) == [window("5 hours", 0, 1793814001000), window("week", 10, None)]
+    now = datetime.fromisoformat("2026-12-22T23:30:00+01:00")
+    ms = lambda text: int(datetime.fromisoformat(text).timestamp() * 1000)
+    assert parse_claude("Your usage\n\nCurrent session: 3% used · resets 1:30am (Europe/Paris)\n"
+                        "Current week (all models): 17% used · day 6 of 7 · resets Dec 24 at 8pm (Europe/Paris)\n"
+                        "Current week (Fable): 19.5% used\n\nLast 24h · 26 requests\n  13%  Turn off skills", now) \
+        == [window("5 hours", 3, ms("2026-12-23T01:30:00+01:00")), window("week", 17, ms("2026-12-24T20:00:00+01:00")), window("week · Fable", 19.5, None)]
+    assert claude_reset("Jan 2 at 12am (UTC)", now) == ms("2027-01-02T00:00:00+00:00")
+    assert claude_reset("soon", now) is None
     assert parse_codex({"rateLimits": {"primary": {"usedPercent": 3, "windowDurationMins": 10080, "resetsAt": 1794400860}, "secondary": None}}) \
         == [window("week", 3, 1794400860000)]
-    assert parse_cursor({"billingCycleEnd": "1794147046000", "planUsage": {"totalPercentUsed": 30.19, "apiPercentUsed": 60.7}}) \
-        == [window("total", 30.2, 1794147046000), window("API", 60.7, 1794147046000)]
+    assert parse_grok({"period": "monthly", "usedPercent": 30.19, "resetsAt": "2027-01-08T14:10:46Z"}) == [window("month", 30.2, ms("2027-01-08T14:10:46+00:00"))]
     assert run("x", lambda: 1 / 0) == {"name": "x", "error": "failed"}
     print("ok")
 
