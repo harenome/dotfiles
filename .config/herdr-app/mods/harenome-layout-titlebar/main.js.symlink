@@ -4,7 +4,7 @@
 
 import { View, div, svg, image } from "gpui-kit";
 import { h_flex } from "gpui-base";
-import { agents, closeOverlay, layout, openOverlay, run, setShared, shared, spaces, theme } from "herdr";
+import { agents, closeOverlay, layout, openOverlay, run, setShared, settings, shared, spaces, theme, window } from "herdr";
 
 const MIN_LIST_WIDTH = 260;
 const BAR_HEIGHT = 46;
@@ -228,7 +228,10 @@ export default class Titlebar extends View {
   render() {
     const t = colors();
     const list = spaces();
-    return h_flex().size_full().min_w(0).px(10).gap(6).items_center().bg(t.bar).border_b(1).border_color(t.bar_line)
+    // macOS draws its window buttons over the bar (the layout's traffic_lights), unscaled by zoom.
+    const w = window();
+    const lights = w?.platform === "macos" && w.titlebar === "none" && !w.fullscreen && layout()?.traffic_lights;
+    return h_flex().size_full().min_w(0).pr(10).pl(lights ? Math.max(10, (lights[0] + 64) / settings().zoom) : 10).gap(6).items_center().bg(t.bar).border_b(1).border_color(t.bar_line)
       .on_mouse_up("left", () => { this.pressed = null; })
       .on_mouse_move((e) => { this.barWidth = e.bounds.width; this.keepCard(e.position.x); })
       // A pill's own exit can be missed (pointer gone fast, pill shrunk under it): the bar checks too.
@@ -242,6 +245,6 @@ export default class Titlebar extends View {
         .child(this.panelButton(t, "files", "Files", "mods/files/file.svg"))
         .child(this.panelButton(t, "changes", "Changes", "mods/changes/changes.svg")))
       .child(this.button(t, "settings", "mods/workspace-chrome/settings.svg", () => run("app.settings")))
-      .child(this.button(t, "close-window", "mods/pane/close.svg", () => run("window.close")));
+      .when(!lights, (el) => el.child(this.button(t, "close-window", "mods/pane/close.svg", () => run("window.close"))));
   }
 }
