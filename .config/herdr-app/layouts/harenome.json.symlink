@@ -202,16 +202,6 @@
           "resizable": false
         }
       ]
-    },
-    {
-      "id": "status",
-      "type": "block",
-      "size": {
-        "px": 28
-      },
-      "content": {
-        "mod": "harenome-layout-status"
-      }
     }
   ],
   "background": "canvas",
